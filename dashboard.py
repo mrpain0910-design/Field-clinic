@@ -10,7 +10,7 @@ import translate
 from PIL import Image
 
 PAGES = {  # page: (icon, English, Tamil)
-    "Dashboard": ("🏠", "Dashboard", "முகப்பு"),
+    "Home": ("🏠", "Dashboard", "முகப்பு"),
     "AI Disease Prediction": ("💜", "Healthcare", "மருத்துவம்"),
     "AI Skin Disease Detection": ("🩵", "Skin Detection", "தோல் பரிசோதனை"),
     "Smart Crop Disease Detection": ("🌿", "Crop Disease", "பயிர் நோய்"),

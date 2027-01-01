@@ -15,23 +15,17 @@ CROPS = {  # crop: (Kc mid, root depth mm, typical t/ha, days, N kg/ha)
     "Bean": (1.05, 600, 8, 90, 50), "Radish": (0.90, 300, 20, 50, 70), "Bitter Gourd": (1.00, 700, 12, 120, 90),
     "Bottle Gourd": (1.00, 700, 25, 130, 90), "Ridge Gourd": (1.00, 700, 12, 120, 90), "Snake Gourd": (1.00, 700, 15, 140, 90),
 }
-SIGNS = {  # sign: (likely problem, what to do)
-    "Brown or black spots": ("Fungal or bacterial leaf spot", "Remove infected leaves, avoid wetting foliage, improve spacing."),
-    "White powder on leaves": ("Powdery mildew", "Improve airflow, remove badly affected leaves, ask about a suitable fungicide."),
-    "Yellow mosaic or curled leaves": ("Possible virus spread by insects", "Uproot affected plants and control whitefly and aphids."),
-    "Sudden wilting": ("Wilt disease or root rot", "Improve drainage, remove wilted plants, rotate crops."),
-    "Holes or chewed leaves": ("Caterpillar or beetle damage", "Hand-pick pests, use pheromone traps or neem spray."),
-    "Sticky leaves or tiny insects": ("Sucking pests such as aphids", "Use yellow sticky traps and neem-based spray."),
-    "Holes in fruit or shoots": ("Fruit or shoot borer", "Destroy damaged parts and set pheromone traps."),
-    "Uniform yellowing": ("Possible nutrient shortage or waterlogging", "Test the soil and check drainage."),
-}
+ADVICE = [  # words in the class name -> general care
+    (("healthy",), "No disease seen. Keep checking the leaves every week."),
+    (("virus", "curl", "mosaic", "yellow"), "Remove badly affected plants and control whitefly and aphids, which spread viruses."),
+    (("insect", "mite", "jassid"), "Hand-pick pests, use sticky traps or neem spray."),
+    (("wilt",), "Remove wilted plants, improve drainage and rotate crops."),
+    (("bacterial", "black rot"), "Remove infected leaves, avoid overhead watering and do not work on wet plants."),
+    (("mildew", "mold", "spot", "blight", "rust", "anthracnose"), "Remove infected leaves, improve airflow and ask about a suitable fungicide."),
+]
 
 def hero(title, text):
     st.markdown(f"<div style='background:linear-gradient(135deg,#0f4a34,#0a2a3d);border:1px solid #22c55e;border-radius:14px;padding:20px;margin-bottom:12px'><h2>{title}</h2><p>{text}</p></div>", unsafe_allow_html=True)
-
-EXTRA = ["Bean", "Radish", "Bitter Gourd", "Bottle Gourd", "Ridge Gourd", "Snake Gourd"]
-ALIASES = {"Brinjal": ["brinjal", "eggplant"], "Okra": ["okra", "lady", "bhindi"], "Chilli": ["chilli", "chili"],
-           "Cucumber": ["cucumber"], "Maize": ["corn", "maize"]}
 
 @st.cache_resource
 def veg_model():
@@ -45,48 +39,43 @@ def veg_model():
         st.warning(f"Your vegetable model could not be loaded: {error}")
         return None
 
-def veg_predict(img, crop):
-    """Best (class, confidence) for the chosen crop from your own model, or None."""
+def veg_predict(img):
+    """Top three (class, confidence) from your own model, or an empty list."""
     loaded = veg_model()
     if not loaded:
-        return None
+        return []
     model, classes = loaded
     probs = model.predict(np.array(img.resize((224, 224)), dtype="float32")[None], verbose=0)[0]
-    words = ALIASES.get(crop, [crop.lower()])
-    mine = [(float(p) * 100, c) for p, c in zip(probs, classes) if any(w in c.lower() for w in words)]
-    best = max(mine, default=(0, ""))
-    return (best[1], best[0]) if best[0] >= 50 else None
+    return [(classes[i].replace("_", " "), float(probs[i]) * 100) for i in np.argsort(probs)[::-1][:3]]
 
 def crop_page(screen_leaf, add_history):
-    hero("Diagnose your crop in minutes", "Choose the crop, add a leaf photo and note the signs.")
-    crop = st.selectbox("Crop", list(CROPS) + EXTRA)
+    hero("Diagnose your crop in minutes", "Upload a leaf photo and the model names the crop and disease.")
     photo = st.file_uploader("Leaf photo (JPG/PNG)", type=["jpg", "jpeg", "png"])
-    signs = st.multiselect("What do you see on the plant?", list(SIGNS))
-    if not st.button("Detect crop problem", type="primary"):
+    if not photo:
         return
-    own = veg_predict(Image.open(photo).convert("RGB"), crop) if photo else None
-    if own:
-        st.success(f"**Photo result:** {own[0].replace('_', ' ')} ({own[1]:.1f}%)")
-        st.caption("From your vegetable model. Confirm with your agriculture officer before treating.")
-        add_history("Crop Disease Detection", own[0], own[1])
-    elif photo:
-        cond, conf, treatment, prevention = screen_leaf(Image.open(photo).convert("RGB"))
-        name = "corn" if crop == "Maize" else crop.lower()
-        if conf > 0 and name in cond.lower():
-            st.success(f"**Photo result:** {cond} ({conf:.1f}%)")
-            st.write("**Treatment:**", treatment)
-            st.write("**Prevention:**", prevention)
-            add_history("Crop Disease Detection", cond, conf)
-        else:
-            st.warning(f"The photo model could not identify this as {crop}. It does not cover every crop, so use the signs below.")
-    for s in signs:
-        problem, action = SIGNS[s]
-        st.info(f"**{problem}**: {action}")
-        add_history("Crop Disease Detection", f"{crop}: {problem}", NAN)
-    if signs:
-        st.caption("Sign-based guidance, not a confirmed diagnosis. Ask your agriculture officer before spraying.")
-    elif not photo:
-        st.warning("Add a photo or choose at least one sign.")
+    img = Image.open(photo).convert("RGB")
+    st.image(img, width=240)
+    top = veg_predict(img)
+    result = top[0] if top and top[0][1] >= 50 else None
+    if not result:  # other crops: try the PlantVillage model, only if it is very sure
+        cond, conf = screen_leaf(img)[:2]
+        if conf >= 80:
+            result = (cond, conf)
+    if not result:
+        st.warning("Not sure about this photo. Take a clear, close photo of one leaf in daylight.")
+        for name, conf in top:
+            st.write(f"Possible: {name} ({conf:.1f}%)")
+        return
+    name, conf = result
+    st.success(f"**Photo result:** {name} ({conf:.1f}%)")
+    for words, advice in ADVICE:
+        if any(w in name.lower() for w in words):
+            st.info(advice)
+            break
+    st.caption("A model prediction can be wrong. Confirm with your agriculture officer before spraying.")
+    if st.session_state.get("last_leaf") != photo.file_id:  # log each photo once
+        st.session_state.last_leaf = photo.file_id
+        add_history("Crop Disease Detection", name, conf)
 
 def irrigation_page(add_history):
     hero("Water only when the field needs it", "Enter soil, weather and crop details to get a water plan.")
