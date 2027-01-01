@@ -3,9 +3,10 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import pandas as pd
 import plotly.graph_objects as go
-from icons import ICONS
 import streamlit as st
+from ui import icon
 import doctors
+import translate
 from PIL import Image
 
 PAGES = {  # page: (icon, English, Tamil)
@@ -88,35 +89,64 @@ def when(t):
 def go_to(page):
     st.session_state.page = page
 
-ICONS = ["home", "disease", "skin", "crop", "irrigation", "yield", "history", "settings", "about"]  # same order as PAGES
+MENU_ICONS = {  # page: file name in assets/icons
+    "Dashboard": "home", "AI Disease Prediction": "disease", "AI Skin Disease Detection": "skin",
+    "Smart Crop Disease Detection": "crop", "AI Smart Irrigation": "irrigation",
+    "AI Crop Yield Prediction": "yield", "History & Reports": "history", "Reports": "reports",
+    "Settings": "settings", "About": "about",
+}
 
-def icon(name):
-    with open(f"assets/icons/{name}.png", "rb") as f:
-        return base64.b64encode(f.read()).decode()
+def menu_label(page, text):
+    path = f"assets/icons/{MENU_ICONS.get(page)}.png"
+    if not os.path.exists(path):
+        return text
+    with open(path, "rb") as f:
+        data = base64.b64encode(f.read()).decode()
+    return f"![icon](data:image/png;base64,{data}) {text}"
 
-def icon_css():
-    rules = "".join(f".st-key-page label:nth-of-type({i}) p::before{{background-image:url(data:image/png;base64,{icon(n)})}}"
-                    for i, n in enumerate(ICONS, 1) if os.path.exists(f"assets/icons/{n}.png"))
-    return "<style>.st-key-page label p::before{content:'';display:inline-block;width:28px;height:28px;margin-right:12px;vertical-align:middle;background-size:contain;background-repeat:no-repeat}" + rules + "</style>"
+ICON_CSS = "<style>.st-key-page p img{height:28px!important;max-height:28px!important;width:28px;object-fit:contain;margin-right:10px;vertical-align:middle}</style>"
+
+LANGUAGES = ["English", "தமிழ்"]
+
+def word(index, english):
+    return english
+
+def page_name(page):
+    if st.session_state.get("lang") == "தமிழ்":
+        return PAGES[page][2]
+    return PAGES[page][1]
+
+def use_english():
+    st.session_state.lang = "English"
+
+def use_tamil():
+    st.session_state.lang = "தமிழ்"
+
+LANG_CSS = """<style>
+.st-key-langbar [data-testid="stElementContainer"],.st-key-langbar .stButton{width:100%!important}
+.st-key-langbar button{width:100%!important;min-height:40px;height:40px;border-radius:8px;background:#0a1a3d!important;color:#fff!important;border:1px solid #2f5bff!important;font-weight:600!important;margin:0!important}
+.st-key-langbar button:hover{background:#122b66!important;border-color:#5a82ff!important}
+</style>"""
 
 def sidebar():
-    st.markdown(CSS + icon_css(), unsafe_allow_html=True)
+    st.markdown(CSS + ICON_CSS + LANG_CSS, unsafe_allow_html=True)
     with st.sidebar:
-        st.markdown("<div style='text-align:center;font-size:40px'>🌿➕<div style='font-size:22px;font-weight:700'>AI SmartCare</div><div style='font-size:12px'>Smart Health & Agriculture</div></div>", unsafe_allow_html=True)
-        ta = st.session_state.get("lang") == "தமிழ்"
+        st.image("assets/logo.png", use_container_width=True)
         page = st.radio("Navigation", list(PAGES), key="page", label_visibility="collapsed",
-                        format_func=lambda p: PAGES[p][2 if ta else 1])
-        doctors.sidebar_map()
+                        format_func=lambda p: menu_label(p, page_name(p)))
+        if "lang" not in st.session_state:
+            st.session_state.lang = "English"
+        lang = st.session_state.lang
+        with st.container(key="langbar"):
+            st.button("English", key="btn_en", on_click=use_english, use_container_width=True)
+            st.button("தமிழ்", key="btn_ta", on_click=use_tamil, use_container_width=True)
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
-    head, pick = st.columns([4, 1.2], vertical_alignment="center")
-    with head:
-        st.markdown(f"<div class='bar'><div>👋 <b>Welcome back, Mr. Obito!</b><br><small>Explore AI-powered solutions for better health and smart farming.</small></div><div>📅 {now:%b %d, %Y} &nbsp; 🕓 {now:%I:%M %p} &nbsp; 🔔 &nbsp; 👤</div></div>", unsafe_allow_html=True)
-    with pick:
-        lang = st.radio("🌐 Language / மொழி", ["English", "தமிழ்"], key="lang", horizontal=True)
-    if st.session_state.get("fetch"):
-        doctors.show()
-    if page == "Reports":
-        reports()
+    face = "👤"
+    if os.path.exists("assets/avatar.png"):
+        with open("assets/avatar.png", "rb") as f:
+            face = f"<img src='data:image/png;base64,{base64.b64encode(f.read()).decode()}' style='width:100%;height:100%;border-radius:50%;object-fit:cover'>"
+    st.markdown(f"<style>.top{{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:flex-end;margin-bottom:8px}}.pill{{border:2px solid #1c2a47;background:#08122a;border-radius:999px;padding:12px 22px;white-space:nowrap}}.face{{width:46px;height:46px;border-radius:50%;border:2px solid #2f8cff;display:flex;align-items:center;justify-content:center}}</style>"
+                f"<div class='top'><div class='pill'>{icon('calendar', '#c9d6ef')} &nbsp;{now:%b %d, %Y} &nbsp;&nbsp; {icon('clock', '#c9d6ef')} &nbsp;{now:%I:%M %p}</div><div class='face'>{face}</div><span>⌄</span></div>", unsafe_allow_html=True)
     return page, lang
 
 def dashboard(df, ta, skin_info):
@@ -124,46 +154,71 @@ def dashboard(df, ta, skin_info):
 
     for i, (col, (page, title, tamil, sub, img, c)) in enumerate(zip(st.columns(5), CARDS)):
         with col, st.container(key=f"card{i}"):
-            st.markdown(f"<style>.st-key-card{i} button{{background:{c};border:0;border-radius:20px;color:#fff}}</style><div class='card' style='border-color:{c};background-image:linear-gradient(to top,{c}ee,{c}22),{bg(img)}'><b>{tamil if ta else title}</b><small>{sub}</small></div>", unsafe_allow_html=True)
-            st.button("Start Analysis →", key=f"go{i}", on_click=go_to, args=(page,), use_container_width=True)
+            st.markdown(f"<style>.st-key-card{i} button{{background:{c};border:0;border-radius:20px;color:#fff}}</style><div class='card' style='border-color:{c};background-image:linear-gradient(to top,{c}ee,{c}22),{bg(img)}'><b>{tamil if st.session_state.get("lang") == "தமிழ்" else word(10 + i, title)}</b><small>{sub}</small></div>", unsafe_allow_html=True)
+            st.button(word(15, "Start Analysis") + " →", key=f"go{i}", on_click=go_to, args=(page,), use_container_width=True)
 
-    left, mid, right = st.columns([1.9, 1.35, 1])
-    with left, st.container(border=True):
-        st.markdown("**📊 Overall Analytics**")
+    st.markdown("""<style>
+.st-key-pa,.st-key-pb,.st-key-pc{background:linear-gradient(160deg,#0d2152,#08163a);border:1px solid #2451a6;border-radius:14px;padding:14px;height:100%;box-shadow:0 0 14px #0a5cff33}
+.st-key-pb button,.st-key-pc button{background:#0b2a6b;color:#4cc3ff;border:1px solid #2563eb;border-radius:999px;min-height:32px}
+.ttl{font-size:17px;font-weight:700}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:4px;border-radius:10px;border:1px solid #ffffff22;padding:10px 6px;font-size:11px;line-height:1.2;min-width:0;overflow:hidden}
+.tile i{font-size:20px;font-style:normal;line-height:1}
+.tile .lbl{color:#dbe4ff;font-size:11px;word-break:break-word}
+.tile b{display:block;font-size:18px;color:#fff;line-height:1.1}
+.irr{background:linear-gradient(90deg,#0d4a2e,#0a2f28);border:1px solid #22c55e;border-radius:10px;padding:10px 14px;margin-top:10px}
+.foot{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;border-top:1px solid #2451a6;margin-top:16px;padding:14px 6px}
+.foot em{margin-left:auto;font-family:'Dancing Script','Segoe Script',cursive;font-size:18px}
+.foot{justify-content:space-between}
+@media(min-width:601px){.st-key-bottom [data-testid="stHorizontalBlock"]{flex-wrap:nowrap}.st-key-bottom [data-testid="stColumn"]{min-width:0}.foot{flex-wrap:nowrap;white-space:nowrap}}
+@media(min-width:601px) and (max-width:1100px){.st-key-bottom,.foot{width:100%!important;zoom:.8}}
+@media(min-width:601px) and (max-width:900px){.st-key-bottom,.foot{zoom:.68}}
+@media(min-width:601px) and (max-width:760px){.st-key-bottom,.foot{zoom:.61}}
+@media(max-width:600px){.st-key-bottom [data-testid="stHorizontalBlock"]{flex-wrap:wrap}.st-key-bottom [data-testid="stColumn"]{min-width:100%}.foot{justify-content:center}.foot em{margin:0;text-align:center}}
+@media(max-width:600px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>""", unsafe_allow_html=True)
+    with st.container(key="bottom"):
+        left, mid, right = st.columns([1.55, 1.3, 1])
+    with left, st.container(key="pa"):
+        st.markdown("<div class='ttl'>📊 Overall Analytics</div>", unsafe_allow_html=True)
         n = len(df)
-        conf = f"{df['Confidence'].mean():.1f}%" if n else "—"
-        stats = [("Total Predictions", n, "#12306b"), ("Avg Confidence", conf, "#0f4a34"),
-                 ("Healthcare", int((df.Category == "Healthcare").sum()), "#35226b"),
-                 ("Agriculture", int((df.Category == "Agriculture").sum()), "#5a3a12")]
-        st.markdown("<div class='stats'>" + "".join(f"<div class='stat' style='background:{c}'>{l}<b>{v}</b></div>" for l, v, c in stats) + "</div>", unsafe_allow_html=True)
+        conf = f"{df.Confidence.mean():.1f}%" if df.Confidence.notna().any() else "—"
+        tiles = [("💙", "Total Predictions", n, "#12306b"), ("✅", "Avg Confidence", conf, "#0f4a34"),
+                 ("🩺", "Healthcare", int((df.Category == "Healthcare").sum()), "#35226b"),
+                 ("🍃", "Agriculture", int((df.Category == "Agriculture").sum()), "#5a3a12")]
+        st.markdown("<div class='tiles'>" + "".join(f"<div class='tile' style='background:{c}'><i>{i}</i><div class='lbl'>{l}</div><b>{v}</b></div>" for i, l, v, c in tiles) + "</div>", unsafe_allow_html=True)
+        days = pd.date_range(end=pd.Timestamp.now().normalize(), periods=30)
+        dates = pd.to_datetime(df.Date, errors="coerce").dt.normalize()
         fig = go.Figure()
-        for cat, c in (("Healthcare", "#1e9bff"), ("Agriculture", "#22e58a")):
-            d = df[df.Category == cat].groupby("Date").size()
-            fig.add_scatter(x=d.index, y=d.values, name=cat, mode="lines+markers", line=dict(color=c, shape="spline"))
-        fig.update_layout(template="plotly_dark", height=190, margin=dict(l=0, r=0, t=10, b=0), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", legend=dict(orientation="h", y=1.2))
-        st.plotly_chart(fig, use_container_width=True)
+        for cat, c in (("Healthcare", "#0a84ff"), ("Agriculture", "#22e58a")):
+            counts = dates[df.Category == cat].value_counts().reindex(days, fill_value=0)
+            fig.add_scatter(x=days, y=counts.values, name=cat, mode="lines+markers", line=dict(color=c, width=3, shape="spline", smoothing=0.6))
+        fig.update_layout(template="plotly_dark", height=190, margin=dict(l=0, r=0, t=28, b=0), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", legend=dict(orientation="h", y=1.25, x=0.3))
+        fig.update_xaxes(tickformat="%b %d", dtick=7 * 86400000, tick0=days[1], fixedrange=True)
+        fig.update_yaxes(rangemode="tozero", tickformat="d", fixedrange=True)
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
-    with mid:
+    with mid, st.container(key="pb"):
         skin = df[df.Module == "AI Skin Detection"].head(1)
+        body = "<p>Run a skin analysis to see insights here.</p>"
         if len(skin):
             r = skin.iloc[0]
             info = next((v for v in skin_info.values() if v.get("name") == r.Prediction), {})
             details = "".join(f"<div>• <b>{k.title()}:</b> {', '.join(info[k]) if isinstance(info[k], list) else info[k]}</div>" for k in ("causes", "solution", "precaution") if k in info)
-            body = f"<div class='item' style='border:0;padding:0;align-items:flex-start'><div class='thumb big' style='background-image:{skin_photo()}'></div><div>Possible Skin Disease: <b style='color:#f472b6'>{html.escape(str(r.Prediction))}</b> <span class='badge'>{r.Confidence}%</span>{details}</div></div>"
-        else:
-            body = "<p>Run a skin analysis to see insights here.</p>"
+            body = f"<div style='display:flex;gap:12px;margin-top:10px;font-size:13px'><div class='thumb big' style='background-image:{skin_photo()}'></div><div style='flex:1;min-width:0'>Possible Skin Disease: <b style='color:#f472b6'>{html.escape(str(r.Prediction))}</b> <span class='badge'>{r.Confidence}%</span>{details}</div></div>"
+        st.markdown(f"<div class='ttl'>💡 Smart Insights</div>{body}", unsafe_allow_html=True)
+        st.button("View Details →", on_click=go_to, args=("History & Reports",), key="details")
         water = df[df.Module == "Smart Irrigation"].head(1)
         tip = str(water.iloc[0].Prediction) if len(water) else "Run Smart Irrigation to get advice."
-        st.markdown(f"<div class='panel'><b>💡 Smart Insights</b>{body}</div><div class='panel' style='background:#0d3b2a;border-color:#22c55e'>🍃 <b>Irrigation Recommendation</b><br>💧 {html.escape(tip)}</div>", unsafe_allow_html=True)
-        st.button("View Details →", on_click=go_to, args=("History & Reports",), key="details")
+        st.markdown(f"<div class='irr'>🍃 <b>Irrigation Recommendation</b><br>💧 {html.escape(tip)}</div>", unsafe_allow_html=True)
 
-    with right:
+    with right, st.container(key="pc"):
         rows = ""
         for r in df.head(4).itertuples():
             title, img, c = THUMBS.get(r.Module, (r.Module, "crop", "#38bdf8"))
-            rows += f"<div class='item'><span class='dot' style='background:{c}'></span><div class='thumb' style='background-image:{bg(img)}'></div><div><b>{html.escape(str(title))}</b><br><small>{when(r.Time)}</small></div></div>"
+            rows += f"<div class='item'><span class='dot' style='background:{c}'></span><div class='thumb' style='width:42px;height:42px;background-image:{bg(img)}'></div><div style='font-size:13px'><b>{html.escape(str(title))}</b><br><small>{when(r.Time)}</small></div></div>"
         rows = rows or "<p>No activity yet.</p>"
-        st.markdown(f"<div class='panel'><b>🕘 Recent Activity</b>{rows}</div>", unsafe_allow_html=True)
-        st.button("View All →", on_click=go_to, args=("History & Reports",))
+        st.markdown(f"<div class='ttl'>🕘 Recent Activity</div>{rows}", unsafe_allow_html=True)
+        st.button("View All →", on_click=go_to, args=("History & Reports",), key="viewall")
 
-    st.markdown("<div class='bar'><span>🛡️ Secure & Reliable</span><span>🚀 Powered by AI & ML</span><span>🌐 English / தமிழ்</span><i>Building a Smarter, Healthier and Greener World... 🍃</i></div>", unsafe_allow_html=True)
+    st.markdown("<div class='foot'><span>🛡️ Secure & Reliable</span><span>|</span><span>🚀 Powered by AI & ML</span><span>|</span><span>🌐 English / தமிழ்</span><em>Building a Smarter, Healthier and Greener World... 🍃</em></div>", unsafe_allow_html=True)

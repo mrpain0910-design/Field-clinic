@@ -1,4 +1,4 @@
-streamlit>=1.40
+streamlit>=1.43
 pandas
 numpy<2.6
 scikit-learn==1.7.2
@@ -10,3 +10,7 @@ fpdf
 tzdata
 
 tensorflow-cpu
+
+deep-translator
+streamlit-js-eval
+keras==3.15.1

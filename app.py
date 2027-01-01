@@ -11,6 +11,8 @@ import plotly.express as px
 import streamlit as st
 import dashboard
 import doctors
+import results
+import farm
 import tensorflow as tf
 from fpdf import FPDF
 from PIL import Image
@@ -18,7 +20,7 @@ from pypdf import PdfReader
 
 st.set_page_config(
     page_title="AI SmartCare - Smart Health & Agriculture",
-    page_icon="🌿",
+    page_icon="assets/logo.png",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -290,7 +292,7 @@ if page == "Dashboard":
     dashboard.dashboard(load_history(), is_ta, SKIN_KB)
 
 elif page == "Settings":
-    st.caption("Change your location in the sidebar.")
+    st.caption("Choose your location after a prediction.")
     for name, key, store in [("Symptom ML", "symptom", MODELS), ("Crop CNN", "crop", IMG_MODELS), ("Skin CNN", "skin", IMG_MODELS)]:
         st.write(f"{name}: {'✅' if key in store else '⚠️ missing'}")
 
@@ -304,23 +306,9 @@ elif page == "AI Disease Prediction":
 
     def show_disease_result(pred, conf, reason):
         kb = MEDICAL_KB.get(pred, MEDICAL_KB["Healthy"])
-        st.success(f"**Predicted Condition:** {pred}  |  **Confidence:** {conf:.1f}%")
-        st.info(f"**Explainable AI:** {reason}")
-        col_a, col_b = st.columns(2)
-        with col_a:
-            st.markdown("#### 💊 Recommended Medicine (General Info)")
-            for m in kb["medicines"]:
-                st.write(f"- {m}")
-            st.markdown("#### 🛡️ Precautions")
-            for p in kb["precautions"]:
-                st.write(f"- {p}")
-        with col_b:
-            st.markdown("#### 👨‍⚕️ Nearby Doctor Recommendation")
-            specialist = kb["specialist"]
-            maps_url = f"https://www.google.com/maps/search/{specialist.replace(' ', '+')}+near+{user_city.replace(' ', '+')}"
-            st.write(f"Recommended Specialist: **{specialist}**")
-            doctors.show(specialist)
-            st.caption("Educational prototype only — always confirm with a licensed doctor.")
+        specialist = kb["specialist"]
+        results.show("Health Analysis Result", pred, conf, reason, kb["precautions"],
+                     "General medicine information: " + "; ".join(kb["medicines"]), kb["specialist"])
         add_history("AI Disease Prediction", pred, conf)
         pdf_bytes = generate_pdf(
             "Disease Prediction",
@@ -332,7 +320,7 @@ elif page == "AI Disease Prediction":
                 "Precautions": "; ".join(kb["precautions"]),
             },
         )
-        st.download_button("📥 Download PDF Report", pdf_bytes, "disease_report.pdf", "application/pdf")
+        results.actions(pdf_bytes)
 
     with tab1:
         uploaded = st.file_uploader("Upload Medical Report (PDF or TXT)", type=["pdf", "txt"])
@@ -406,67 +394,22 @@ elif page == "AI Skin Disease Detection":
                 st.error("models/skin_ham10000.h5 (or .keras) and models/skin_classes.json not found in models/.")
             else:
                 info = SKIN_KB.get(code, SKIN_KB["nv"])
-                st.success(f"**Predicted Class:** {info['name']} (`{code}`)  |  **Confidence:** {conf:.1f}%")
-                st.write("**Possible contributing factors:**", ", ".join(info["causes"]))
-                st.write("**Suggested next step:**", info["solution"])
-                st.write("**Precautions:**", info["precaution"])
-                maps_url = f"https://www.google.com/maps/search/Dermatologist+near+{user_city.replace(' ', '+')}"
-                doctors.show("Dermatologist")
-                st.caption("Educational prototype only — always confirm with a dermatologist.")
+                results.show("Skin Analysis Result", info["name"], conf, info["causes"], [info["solution"], info["precaution"]],
+                             "Scores depend on image quality and training data. They do not establish cause or severity.", "Dermatologist")
                 st.session_state.skin_img = img
                 add_history("AI Skin Detection", info["name"], conf)
+                results.actions(generate_pdf("Skin Analysis", {"Condition": info["name"], "Confidence": f"{conf:.1f}%",
+                                                               "Specialist": "Dermatologist", "Precautions": str(info["precaution"])}))
 
-# ---------- 4. SMART CROP DISEASE DETECTION (PLANTVILLAGE 38 CLASSES) ----------
+# ---------- 4-6. CROP, IRRIGATION, YIELD ----------
 elif page == "Smart Crop Disease Detection":
-    st.subheader("🌿 Smart Crop Disease Detection (38 Leaf Classes)")
-    leaf_file = st.file_uploader("Upload plant leaf image (JPG/PNG)", type=["jpg", "jpeg", "png"])
-    if leaf_file:
-        img = Image.open(leaf_file).convert("RGB")
-        st.image(img, width=280, caption="Uploaded Leaf Image")
-        if st.button("Detect Crop Disease", type="primary"):
-            cond, conf, treatment, prevention = screen_leaf_image(img)
-            if conf > 0:
-                st.success(f"**Result:** {cond}  |  **Confidence:** {conf:.1f}%")
-                st.write("**Treatment Suggestions:**", treatment)
-                st.write("**Prevention Methods:**", prevention)
-                add_history("Crop Disease Detection", cond, conf)
-            else:
-                st.error(cond)
+    farm.crop_page(screen_leaf_image, add_history)
 
-# ---------- 5. AI SMART IRRIGATION ----------
 elif page == "AI Smart Irrigation":
-    st.subheader("💧 AI Smart Irrigation System (Software Only — No IoT)")
-    c1, c2, c3 = st.columns(3)
-    moisture = c1.slider("Soil Moisture (%)", 0, 100, 35)
-    temp = c2.slider("Temperature (°C)", 10, 48, 31)
-    hum = c3.slider("Humidity (%)", 10, 100, 55)
-    if st.button("Predict Water Requirement", type="primary"):
-        water_mm = max(0.0, (60 - moisture) * 0.45 + (temp - 22) * 0.6 - (hum - 50) * 0.15)
-        st.metric(
-            "Recommended Watering",
-            f"{water_mm:.1f} mm / m²",
-            "Water in next 2 days" if water_mm > 8 else "Sufficient moisture",
-        )
-        add_history("Smart Irrigation", f"{water_mm:.1f} mm needed", 94.0)
+    farm.irrigation_page(add_history)
 
-# ---------- 6. AI CROP YIELD PREDICTION ----------
 elif page == "AI Crop Yield Prediction":
-    st.subheader("🌾 AI Crop Yield Prediction")
-    crops = ["Rice", "Wheat", "Maize", "Cotton", "Sugarcane"]
-    soils = ["Alluvial", "Black", "Red", "Loamy"]
-    c1, c2, c3 = st.columns(3)
-    crop = c1.selectbox("Crop Selection", crops)
-    soil = c2.selectbox("Soil Type", soils)
-    rainfall = c3.number_input("Annual Rainfall (mm)", 100.0, 3000.0, 950.0)
-    c4, c5 = st.columns(2)
-    temp = c4.number_input("Avg Temperature (°C)", 10.0, 45.0, 27.0)
-    area = c5.number_input("Farm Area (Hectares)", 0.1, 100.0, 2.0)
-    if st.button("Estimate Crop Yield", type="primary"):
-        base_yield = {"Rice": 4.2, "Wheat": 3.5, "Maize": 5.0, "Cotton": 2.2, "Sugarcane": 70.0}[crop]
-        tons = base_yield * area * (0.7 + 0.3 * np.clip(rainfall / 1000.0, 0.3, 1.3))
-        st.success(f"**Estimated Yield for {area} ha of {crop}:** {tons:.2f} tons")
-        st.write("**Yield Improvement Suggestions:** Use certified seeds, drip irrigation, and soil-test-based NPK fertilization.")
-        add_history("Crop Yield Prediction", f"{crop}: {tons:.2f} tons", 92.4)
+    farm.yield_page(add_history)
 
 # ---------- 7. HISTORY & REPORTS ----------
 elif page == "History & Reports":
